@@ -591,7 +591,7 @@ where
     #[tracing::instrument(skip_all)]
     pub fn nest(mut self, path: &str, router: ApiRouter<S>) -> Self {
         self.router = self.router.nest(path, router.router);
-        self.paths.extend(
+        self.merge_path_items(
             router
                 .paths
                 .into_iter()
@@ -611,7 +611,7 @@ where
     /// of this function is nesting routers with different states.
     pub fn nest_api_service(mut self, path: &str, service: impl Into<ApiRouter<()>>) -> Self {
         let router: ApiRouter<()> = service.into();
-        self.paths.extend(
+        self.merge_path_items(
             router
                 .paths
                 .into_iter()
@@ -642,7 +642,13 @@ where
         R: Into<ApiRouter<S>>,
     {
         let other: ApiRouter<S> = other.into();
-        for (key, path) in other.paths {
+        self.merge_path_items(other.paths);
+        self.router = self.router.merge(other.router);
+        self
+    }
+
+    fn merge_path_items(&mut self, paths: impl IntoIterator<Item = (String, PathItem)>) {
+        for (key, path) in paths {
             match self.paths.entry(key) {
                 Entry::Occupied(mut o) => {
                     o.get_mut().merge_with(path);
@@ -652,8 +658,6 @@ where
                 }
             }
         }
-        self.router = self.router.merge(other.router);
-        self
     }
 
     /// See [`axum::Router::layer`] for details.
@@ -1107,6 +1111,20 @@ mod tests {
         assert!(!app.paths.contains_key("/app/"));
         assert!(app.paths.contains_key("/app/test1"));
         assert!(app.paths.contains_key("/app/test2/"));
+    }
+
+    #[test]
+    fn nest_keeps_methods_of_existing_paths() {
+        let app = || ApiRouter::<()>::new().api_route("/a/b", routing::get(test_handler3));
+        let nested = || ApiRouter::<()>::new().api_route("/b", routing::post(test_handler3));
+
+        for app in [
+            app().nest("/a", nested()),
+            app().nest_api_service("/a", nested()),
+        ] {
+            assert!(app.paths["/a/b"].get.is_some());
+            assert!(app.paths["/a/b"].post.is_some());
+        }
     }
 
     #[test]
