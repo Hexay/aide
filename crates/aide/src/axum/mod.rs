@@ -507,23 +507,10 @@ where
         docs: routing::ApiMethodDocs,
         transform: impl FnOnce(TransformPathItem<'_>) -> TransformPathItem<'_>,
     ) -> Self {
-        in_context(|ctx| {
-            let mut path_item = if let Some(existing) = self.paths.get_mut(path) {
-                let mut new_item = existing.clone();
-                docs.apply_to_path_item(&mut new_item);
-                new_item
-            } else {
-                let mut new_item = PathItem::default();
-                docs.apply_to_path_item(&mut new_item);
-                new_item
-            };
-            let _ = transform(TransformPathItem::new(&mut path_item));
-
-            if let Some(existing) = self.paths.get_mut(path) {
-                merge_paths(ctx, path, existing, path_item);
-            } else {
-                self.paths.insert(path.into(), path_item);
-            }
+        in_context(|_ctx| {
+            let path_item = self.paths.entry(path.into()).or_default();
+            docs.apply_to_path_item(path_item);
+            let _ = transform(TransformPathItem::new(path_item));
         });
 
         self
@@ -1097,6 +1084,34 @@ mod tests {
 
         assert!(item.get.is_some());
         assert!(item.post.is_some());
+    }
+
+    #[test]
+    fn api_route_docs_with_edits_existing_path() {
+        let put = || routing::ApiMethodDocs::new("put", crate::openapi::Operation::default());
+        let app: ApiRouter = ApiRouter::new()
+            .api_route_with("/x", routing::get(test_handler3), |p| p.summary("Things"))
+            .api_route_docs_with("/x", put(), |p| p);
+        assert_eq!(app.paths["/x"].summary.as_deref(), Some("Things"));
+        assert!(app.paths["/x"].put.is_some());
+
+        let app = app.api_route_docs_with("/x", put(), |p| p.summary("New"));
+        assert_eq!(app.paths["/x"].summary.as_deref(), Some("New"));
+    }
+
+    #[test]
+    fn api_route_with_keeps_servers() {
+        let server = || crate::openapi::Server {
+            url: "https://example.com".into(),
+            ..Default::default()
+        };
+        let app: ApiRouter = ApiRouter::new()
+            .api_route("/x", routing::get(test_handler3))
+            .api_route_with("/x", routing::post(test_handler3), |mut p| {
+                p.inner_mut().servers.push(server());
+                p
+            });
+        assert_eq!(app.paths["/x"].servers.len(), 1);
     }
 
     #[test]

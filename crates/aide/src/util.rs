@@ -131,6 +131,7 @@ pub(crate) fn merge_paths(ctx: &mut GenContext, path: &str, target: &mut PathIte
             None => target.summary = Some(new_summary),
         }
     }
+    target.servers.extend(from.servers);
     target.parameters.extend(from.parameters);
     target.extensions.extend(from.extensions);
 }
